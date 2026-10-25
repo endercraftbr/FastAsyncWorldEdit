@@ -26,6 +26,8 @@ import org.bukkit.event.block.BlockPhysicsEvent;
 import org.enginehub.linbus.tree.LinCompoundTag;
 
 import javax.annotation.Nullable;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashSet;
@@ -60,7 +62,28 @@ public class PaperweightFaweWorldNativeAccess implements WorldNativeAccess<Level
         this.level = level;
         // Use the actual tick as minecraft-defined so we don't try to force blocks into the world when the server's already lagging.
         //  - With the caveat that we don't want to have too many cached changed (1024) so we'd flush those at 1024 anyway.
-        this.lastTick = new AtomicInteger(MinecraftServer.currentTick);
+        this.lastTick = new AtomicInteger(currentTick());
+    }
+
+    // Folia 26.3 no longer has MinecraftServer.currentTick; fall back to a wall-clock tick (50ms) there.
+    private static final MethodHandle CURRENT_TICK = findCurrentTick();
+
+    private static MethodHandle findCurrentTick() {
+        try {
+            return MethodHandles.lookup().findStaticGetter(MinecraftServer.class, "currentTick", int.class);
+        } catch (NoSuchFieldException | IllegalAccessException e) {
+            return null;
+        }
+    }
+
+    private static int currentTick() {
+        if (CURRENT_TICK != null) {
+            try {
+                return (int) CURRENT_TICK.invokeExact();
+            } catch (Throwable ignored) {
+            }
+        }
+        return (int) (System.nanoTime() / 50_000_000L);
     }
 
     private Level getLevel() {
@@ -96,7 +119,7 @@ public class PaperweightFaweWorldNativeAccess implements WorldNativeAccess<Level
             LevelChunk levelChunk, BlockPos blockPos,
             net.minecraft.world.level.block.state.BlockState blockState
     ) {
-        int currentTick = MinecraftServer.currentTick;
+        int currentTick = currentTick();
         if (PaperweightPlatformAdapter.isTickThreadFor(levelChunk)) {
             return levelChunk.setBlockState(blockPos, blockState,
                     this.sideEffectSet.shouldApply(SideEffect.UPDATE) ? 0 : 512
